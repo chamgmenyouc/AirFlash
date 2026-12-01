@@ -12,3 +12,16 @@
 专用设备需要空闲，并且不能是 Windows 的默认播放或默认通信设备。如果已经给 QQ 音乐设置了独占、ASIO 或固定的设备，先在 QQ 音乐内改成跟随系统的共享输出。
 
 此功能使用 Windows 按应用的播放设备设置。接口标识与布局参考 [EarTrumpet](https://github.com/File-New-Project/EarTrumpet/tree/master/EarTrumpet/Interop/MMDeviceAPI)，音频仍由 AirFlash 的原生引擎从专用播放设备采集并通过 AirPlay 发送。
+
+## 构建便携版
+
+从与下载版本相同的 `v0.7.1-miair.1` 标签获取源码。在 Windows x64 上准备 PowerShell 7、.NET 10 SDK、Rust MSVC 工具链、Visual Studio C++ 生成工具与 Windows SDK，以及 Python 和 uv。然后在仓库根目录运行以下命令。
+
+```powershell
+uv sync --locked
+pwsh scripts/build-native.ps1
+pwsh scripts/dotnet.ps1 restore AirFlash.sln --locked-mode
+pwsh scripts/dotnet.ps1 publish AirFlash.App/AirFlash.App.csproj --no-restore -c Release -r win-x64 --self-contained true -o ../dist/miair -p:Version=0.7.1 -p:InformationalVersion=0.7.1-miair.1 -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false
+```
+
+生成的 `dist/miair/AirFlash.exe` 可改名为 `AirFlash-MiAir.exe`。发布包使用 AirFlash v0.7.1 的原版推流引擎，其源码和依赖锁文件位于本标签的 `native/airflash-engine`。分发时随包提供 `LICENSE`、`LICENSE-GPLv3` 和第三方声明。
