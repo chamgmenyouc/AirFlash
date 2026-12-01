@@ -55,7 +55,21 @@ pub fn from_db(db: f64) -> Result<u8> {
         ((db + 30.0) / 0.3).round() as u8
     })
 }
-fn read(connection: &mut Connection) -> Result<u8> {
+#[derive(Clone, Copy)]
+struct VolumeReading {
+    percent: u8,
+    db: f64,
+}
+impl VolumeReading {
+    fn from_db(db: f64) -> Result<Self> {
+        Ok(Self {
+            percent: from_db(db)?,
+            db,
+        })
+    }
+}
+
+fn read_info(connection: &mut Connection) -> Result<VolumeReading> {
     let info = connection.request("GET", "/info", &[], &[])?.plist()?;
     let value = info
         .as_dictionary()
@@ -65,8 +79,55 @@ fn read(connection: &mut Connection) -> Result<u8> {
         .as_real()
         .or_else(|| value.as_signed_integer().map(|n| n as f64))
         .context("invalid initialVolume type")?;
-    from_db(db)
+    VolumeReading::from_db(db)
 }
+fn read_parameter(connection: &mut Connection, uri: &str) -> Result<VolumeReading> {
+    let response = connection.request(
+        "GET_PARAMETER",
+        uri,
+        &[("Content-Type", "text/parameters".into())],
+        b"volume\r\n",
+    )?;
+    let value = std::str::from_utf8(&response.body)?
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(key, _)| key.trim().eq_ignore_ascii_case("volume"))
+        .map(|(_, value)| value.trim())
+        .context("receiver did not return a volume parameter")?;
+    VolumeReading::from_db(value.parse().context("invalid volume parameter")?)
+}
+
+#[derive(Default)]
+struct VolumeReader {
+    use_parameter: bool,
+    retry_parameter_at: Option<Instant>,
+}
+impl VolumeReader {
+    fn read(&mut self, connection: &mut Connection, uri: &str) -> Result<VolumeReading> {
+        if self.use_parameter {
+            return read_parameter(connection, uri);
+        }
+        let info_error = match read_info(connection) {
+            Ok(value) => return Ok(value),
+            Err(error) => error,
+        };
+        if self.retry_parameter_at.is_some_and(|time| Instant::now() < time) {
+            return Err(info_error);
+        }
+        match read_parameter(connection, uri) {
+            Ok(value) => {
+                self.use_parameter = true;
+                Ok(value)
+            }
+            Err(error) => {
+                // Avoid doubling RTSP polling on receivers with neither readback method.
+                self.retry_parameter_at = Some(Instant::now() + Duration::from_secs(30));
+                Err(error).with_context(|| format!("/info volume query failed: {info_error:#}"))
+            }
+        }
+    }
+}
+
 fn write(connection: &mut Connection, uri: &str, percent: u8) -> Result<()> {
     connection
         .request(
@@ -85,13 +146,15 @@ struct Pending {
     settled: bool,
 }
 impl Pending {
-    fn status(&mut self, values: &[Option<u8>], now: Instant) -> &'static str {
-        let readable = values.iter().all(Option::is_some);
+    fn status(&mut self, readings: &[Option<VolumeReading>], now: Instant) -> &'static str {
+        let readable = readings.iter().all(Option::is_some);
         if let Some(command) = self.command {
             if !self.settled {
                 if !self.write_failed
                     && readable
-                    && values.iter().all(|v| *v == Some(command.percent))
+                    && readings.iter().all(|reading| {
+                        reading.is_some_and(|value| value.percent == command.percent)
+                    })
                 {
                     self.settled = true;
                     return "confirmed";
@@ -154,6 +217,7 @@ impl Worker {
             let mut pending = seeded.unwrap_or_default();
             let mut initial_errors = initial_errors;
             let mut next = Instant::now();
+            let mut readers: Vec<_> = peers.iter().map(|_| VolumeReader::default()).collect();
             while !done.is_cancelled() {
                 let command = if scope.is_empty() {control.latest()} else {control.for_host(&scope)};
                 // A seeded initial command must survive until a real control
@@ -178,20 +242,25 @@ impl Worker {
                     }
                 }
                 errors.append(&mut initial_errors);
-                let mut values = Vec::new();
-                for (host, _, connection) in &peers {
+                let mut readings = Vec::new();
+                for ((host, uri, connection), reader) in peers.iter().zip(&mut readers) {
                     if done.is_cancelled() { return; }
-                    match read(&mut connection.lock().unwrap()) {
-                        Ok(value) => values.push(Some(value)),
-                        Err(error) => { values.push(None); errors.push(format!("{host}: {error:#}")); }
+                    match reader.read(&mut connection.lock().unwrap(), uri) {
+                        Ok(value) => readings.push(Some(value)),
+                        Err(error) => { readings.push(None); errors.push(format!("{host}: {error:#}")); }
                     }
                 }
-                let status = pending.status(&values, Instant::now());
+                let status = pending.status(&readings, Instant::now());
                 let event = json!({"event":"device_volume", "host":peers[0].0, "volume_scope":scope,
                     "sequence":pending.command.map_or(0, |c| c.sequence),
-                    "volume":values[0], "available":values.iter().all(Option::is_some),
+                    "volume":readings[0].map(|reading| reading.percent),
+                    "volume_db":readings[0].map(|reading| reading.db),
+                    "available":readings.iter().all(Option::is_some),
                     "status":status, "message":errors.join("; "),
-                    "members":peers.iter().zip(&values).map(|((host,_,_),v)| json!({"host":host,"volume":v})).collect::<Vec<_>>()});
+                    "members":peers.iter().zip(&readings).map(|((host,_,_),reading)| json!({
+                        "host":host, "volume":reading.map(|value| value.percent),
+                        "volume_db":reading.map(|value| value.db)
+                    })).collect::<Vec<_>>()});
                 let _ = tx.try_send(event);
                 next = Instant::now() + Duration::from_secs(1);
             }
@@ -214,6 +283,10 @@ impl Drop for Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn reading(percent: u8) -> Option<VolumeReading> {
+        Some(VolumeReading::from_db(to_db(percent)).unwrap())
+    }
+
     #[test]
     fn conversion_and_invalid_values() {
         for percent in 0..=100 {
@@ -235,11 +308,11 @@ mod tests {
             sent: Some(now),
             ..Pending::default()
         };
-        assert_eq!(pending.status(&[Some(20), Some(20)], now), "pending");
-        assert_eq!(pending.status(&[Some(40), Some(20)], now), "pending");
-        assert_eq!(pending.status(&[Some(40), Some(40)], now), "confirmed");
+        assert_eq!(pending.status(&[reading(20), reading(20)], now), "pending");
+        assert_eq!(pending.status(&[reading(40), reading(20)], now), "pending");
+        assert_eq!(pending.status(&[reading(40), reading(40)], now), "confirmed");
         // External physical changes are authoritative once the write is confirmed.
-        assert_eq!(pending.status(&[Some(45), Some(45)], now), "confirmed");
+        assert_eq!(pending.status(&[reading(45), reading(45)], now), "confirmed");
     }
     #[test]
     fn timeout_and_missing_reads_do_not_confirm() {
@@ -254,7 +327,7 @@ mod tests {
         };
         assert_eq!(pending.status(&[None], now), "pending");
         assert_eq!(
-            pending.status(&[Some(20)], now + Duration::from_secs(3)),
+            pending.status(&[reading(20)], now + Duration::from_secs(3)),
             "unconfirmed"
         );
         assert_eq!(

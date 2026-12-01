@@ -993,15 +993,17 @@ public sealed class SessionTests
         await Until(() => controller.Snapshot.Metrics?.Slips == 3);
         Assert.Single(logs, line => line.StartsWith("Audio chain:"));
     }
-    [Fact]
-    public async Task RememberedVolumeIsSentWhenTheEngineSupportsRestoration()
+    [Theory]
+    [InlineData("", 37)]
+    [InlineData("L17A", 56)]
+    public async Task RememberedDeviceVolumeIsRestoredInTheOriginalScale(string model, int savedVolume)
     {
         var process = new FakeConnection(); var factory = new FakeFactory(process);
         await using var controller = new SessionController(factory, new FakeAudio(), timing: Fast);
-        var settings = Settings(); settings.Options("a").LastVolume = 37;
-        await controller.StartAsync(Pod(), settings); await Until(() => controller.Snapshot.State == PlaybackState.Streaming);
+        var settings = Settings(); settings.Options("a").LastVolume = savedVolume;
+        await controller.StartAsync(Pod() with { Model = model }, settings); await Until(() => controller.Snapshot.State == PlaybackState.Streaming);
         var peer = process.Commands.Single(c => c.Command == "start").Parameters.GetProperty("peers")[0];
-        Assert.Equal(37d, peer.Number("volume"));
+        Assert.Equal((double)savedVolume, peer.Number("volume"));
     }
     [Fact]
     public async Task OldEngineAndFirstConnectionDoNotReceiveAVolume()

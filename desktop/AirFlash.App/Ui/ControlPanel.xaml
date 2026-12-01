@@ -237,7 +237,7 @@
                           </Viewbox>
                         </Grid>
                         <Slider Grid.Column="1" IsEnabled="{Binding CanSetVolume}" Style="{StaticResource VolumeSlider}" Minimum="0" Maximum="100" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding Volume, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center" AutomationProperties.Name="{loc:Text 'Device volume'}" AutomationProperties.HelpText="{Binding VolumeStatus}" PreviewMouseLeftButtonDown="OnSliderPreviewMouseLeftButtonDown"/>
-                        <TextBlock Grid.Column="2" Text="{Binding VolumeText}" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}"/>
+                        <TextBlock Grid.Column="2" Text="{Binding VolumeText}" ToolTip="{Binding VolumeReadback}" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}"/>
                         <Button Grid.Column="3" Style="{StaticResource VolumeMuteButton}" Content="{Binding MuteLabel}" Command="{Binding MuteCommand}" AutomationProperties.Name="{Binding MuteLabel}"/>
                       </Grid>
                       <ItemsControl ItemsSource="{Binding MemberVolumes}" Margin="0,8,0,0">
@@ -248,7 +248,7 @@
                               <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="44"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <Slider Style="{StaticResource VolumeSlider}" Minimum="0" Maximum="100" IsEnabled="{Binding CanSetVolume}" Value="{Binding Volume, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsSnapToTickEnabled="True" TickFrequency="1" AutomationProperties.Name="{loc:Text 'Hardware volume'}"/>
-                                <TextBlock Grid.Column="1" Text="{Binding VolumeText}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                <TextBlock Grid.Column="1" Text="{Binding VolumeText}" ToolTip="{Binding VolumeReadback}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                 <Button Grid.Column="2" Style="{StaticResource VolumeMuteButton}" Content="{Binding MuteLabel}" Command="{Binding MuteCommand}" AutomationProperties.Name="{Binding MuteLabel}"/>
                               </Grid>
                             </StackPanel>

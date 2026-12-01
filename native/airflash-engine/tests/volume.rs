@@ -21,7 +21,14 @@ type Fake = (
     Cancellation,
     thread::JoinHandle<()>,
 );
-fn fake(initial: u8, reject: bool) -> Fake {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Readback {
+    Info,
+    Parameter,
+    Unavailable,
+}
+
+fn fake(initial: u8, readback: Readback) -> Fake {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let connection =
         Connection::connect(listener.local_addr().unwrap(), Cancellation::default()).unwrap();
@@ -40,9 +47,10 @@ fn fake(initial: u8, reject: bool) -> Fake {
                 Err(_) => break,
             };
             let mut body = Vec::new();
+            let mut status = "200 OK";
             if msg.first.starts_with("GET /info ") {
                 let mut info = plist::Dictionary::new();
-                if !reject {
+                if readback == Readback::Info {
                     info.insert(
                         "initialVolume".into(),
                         Value::Real(airflash_engine::volume::to_db(v.load(Ordering::Relaxed))),
@@ -52,6 +60,20 @@ fn fake(initial: u8, reject: bool) -> Fake {
                 // First read after SET still returns the old value.
                 if let Some(next) = delayed.take() {
                     v.store(next, Ordering::Relaxed);
+                }
+            } else if msg.first.starts_with("GET_PARAMETER ") {
+                assert_eq!(msg.first, "GET_PARAMETER rtsp://127.0.0.1/test RTSP/1.0");
+                assert_eq!(msg.headers["content-type"], "text/parameters");
+                assert_eq!(msg.body, b"volume\r\n");
+                if readback == Readback::Parameter {
+                    // Report a value between integer percentage steps to exercise precision.
+                    let db = airflash_engine::volume::to_db(v.load(Ordering::Relaxed)) - 0.0625;
+                    body = format!("\r\nvolume: {db:.6}\r\n").into_bytes();
+                    if let Some(next) = delayed.take() {
+                        v.store(next, Ordering::Relaxed);
+                    }
+                } else {
+                    status = "501 Not Implemented";
                 }
             } else if msg.first.starts_with("SET_PARAMETER ") {
                 assert_eq!(msg.headers["content-type"], "text/parameters");
@@ -68,7 +90,7 @@ fn fake(initial: u8, reject: bool) -> Fake {
                 panic!("unexpected transaction: {}", msg.first);
             }
             let mut response = format!(
-                "RTSP/1.0 200 OK\r\nCSeq: {}\r\nContent-Length: {}\r\n\r\n",
+                "RTSP/1.0 {status}\r\nCSeq: {}\r\nContent-Length: {}\r\n\r\n",
                 msg.headers["cseq"],
                 body.len()
             )
@@ -93,8 +115,8 @@ fn fake(initial: u8, reject: bool) -> Fake {
 }
 #[test]
 fn initial_read_physical_change_pair_write_and_delayed_confirmation() {
-    let (leader, volume, sets1, stop1, server1) = fake(28, false);
-    let (member, _, sets2, stop2, server2) = fake(25, false);
+    let (leader, volume, sets1, stop1, server1) = fake(28, Readback::Info);
+    let (member, _, sets2, stop2, server2) = fake(25, Readback::Info);
     let control = Control::default();
     let worker = Worker::start(vec![leader, member], control.clone(), None).unwrap();
     let initial = worker.events.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -125,10 +147,12 @@ fn initial_read_physical_change_pair_write_and_delayed_confirmation() {
 }
 #[test]
 fn unsupported_query_does_not_invent_volume() {
-    let (peer, _, sets, stop, server) = fake(28, true);
+    let (peer, _, sets, stop, server) = fake(28, Readback::Unavailable);
     let worker = Worker::start(vec![peer], Control::default(), None).unwrap();
     let event = worker.events.recv_timeout(Duration::from_secs(2)).unwrap();
     assert!(event["volume"].is_null());
+    assert!(event["volume_db"].is_null());
+    assert!(event["members"][0]["volume_db"].is_null());
     assert_eq!(event["available"], false);
     assert_eq!(event["status"], "unsynced");
     assert_eq!(sets.load(Ordering::Relaxed), 0);
@@ -137,8 +161,39 @@ fn unsupported_query_does_not_invent_volume() {
     server.join().unwrap();
 }
 #[test]
+fn reads_and_confirms_volume_when_info_lacks_initial_volume() {
+    let (peer, volume, sets, stop, server) = fake(28, Readback::Parameter);
+    let control = Control::default();
+    let worker = Worker::start(vec![peer], control.clone(), None).unwrap();
+    let first = worker.events.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(first["available"], true);
+    assert_eq!(first["volume"], 28);
+    assert!((first["volume_db"].as_f64().unwrap() - (-21.6625)).abs() < 1e-12);
+    assert_eq!(first["members"][0]["volume_db"], first["volume_db"]);
+    assert_eq!(sets.load(Ordering::Relaxed), 0);
+
+    control.set(Command {
+        sequence: 1,
+        percent: 12,
+    });
+    let pending = worker.events.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(pending["sequence"], 1);
+    assert_eq!(pending["status"], "pending");
+    let confirmed = worker.events.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(confirmed["sequence"], 1);
+    assert_eq!(confirmed["status"], "confirmed");
+    assert_eq!(confirmed["volume"], 12);
+    assert_eq!(volume.load(Ordering::Relaxed), 12);
+    assert_eq!(sets.load(Ordering::Relaxed), 1);
+
+    stop.cancel();
+    drop(worker);
+    server.join().unwrap();
+}
+
+#[test]
 fn remembered_volume_is_written_before_the_first_event() {
-    let (peer, volume, sets, stop, server) = fake(28, false);
+    let (peer, volume, sets, stop, server) = fake(28, Readback::Info);
     let worker = Worker::start(vec![peer], Control::default(), Some(40)).unwrap();
     // The write is synchronous: it completes before the worker's first event and
     // therefore before streaming begins in the live session.
@@ -159,10 +214,10 @@ fn remembered_volume_is_written_before_the_first_event() {
 
 #[test]
 fn multi_room_mute_and_restore_use_both_peers_of_one_pair() {
-    let (left, l, _, stop_l, server_l) = fake(40, false);
-    let (right, r, _, stop_r, server_r) = fake(40, false);
-    let (other_l, ol, _, stop_ol, server_ol) = fake(55, false);
-    let (other_r, or, _, stop_or, server_or) = fake(55, false);
+    let (left, l, _, stop_l, server_l) = fake(40, Readback::Info);
+    let (right, r, _, stop_r, server_r) = fake(40, Readback::Info);
+    let (other_l, ol, _, stop_ol, server_ol) = fake(55, Readback::Info);
+    let (other_r, or, _, stop_or, server_or) = fake(55, Readback::Info);
     let control = Control::default();
     let bedroom = Worker::start_scoped(vec![left, right], control.clone(), "stereo:bed".into(), None).unwrap();
     let living = Worker::start_scoped(vec![other_l, other_r], control.clone(), "stereo:living".into(), None).unwrap();

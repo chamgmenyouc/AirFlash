@@ -4,6 +4,8 @@
 
 **2026-12-01 修改。** 增加按应用切换音频输出和停止投放后恢复输出的功能。本修改版按 [GNU GPL v3 或任何后续版本](LICENSE-GPLv3) 提供。
 
+**2026-12-01 音量修复（`v0.7.1-miair.5`）。** 当 AirPlay 接收器没有在设备信息中返回音量时，改用会话音量查询。小米 Sound Pro（L17A）实测可调节设备音量，AirFlash 与手机显示的音量相差约 1 个百分点。其他接收器的音量控制取决于设备及其固件支持的 AirPlay 音量接口。
+
 1. 先停止原版 AirFlash 的投放，打开 QQ 音乐并播放一首歌。
 2. 在适配版的「设置 → 音频采集」选「仅投放一个应用」。选择 `QQMusic.exe`，再选择一个空闲的播放设备。这台电脑可以先试 `Realtek Digital Output`，也可以选已经安装的 `CABLE Input`。
 3. 应用设置，回到主窗口选小米 Sound Pro 并开始投放。QQ 音乐会临时使用专用的播放设备。Windows 的默认设备继续播放游戏和通知声。
@@ -15,13 +17,13 @@
 
 ## 构建便携版
 
-从与下载版本相同的 `v0.7.1-miair.1` 标签获取源码。在 Windows x64 上准备 PowerShell 7、.NET 10 SDK、Rust MSVC 工具链、Visual Studio C++ 生成工具与 Windows SDK，以及 Python 和 uv。然后在仓库根目录运行以下命令。
+从与下载版本相同的 `v0.7.1-miair.5` 标签获取源码。在 Windows x64 上准备 PowerShell 7、.NET 10 SDK、Rust MSVC 工具链、Visual Studio C++ 生成工具与 Windows SDK，以及 Python 和 uv。然后在仓库根目录运行以下命令。
 
 ```powershell
 uv sync --locked
 pwsh scripts/build-native.ps1
 pwsh scripts/dotnet.ps1 restore AirFlash.sln --locked-mode
-pwsh scripts/dotnet.ps1 publish AirFlash.App/AirFlash.App.csproj --no-restore -c Release -r win-x64 --self-contained true -o ../dist/miair -p:Version=0.7.1 -p:InformationalVersion=0.7.1-miair.1 -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false
+pwsh scripts/dotnet.ps1 publish AirFlash.App/AirFlash.App.csproj --no-restore -c Release -r win-x64 --self-contained true -o ../dist/miair -p:Version=0.7.1 -p:InformationalVersion=0.7.1-miair.5 -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false
 ```
 
-生成的 `dist/miair/AirFlash.exe` 可改名为 `AirFlash-MiAir.exe`。发布包使用 AirFlash v0.7.1 的原版推流引擎，其源码和依赖锁文件位于本标签的 `native/airflash-engine`。分发时随包提供 `LICENSE`、`LICENSE-GPLv3` 和第三方声明。
+生成的 `dist/miair/AirFlash.exe` 可改名为 `AirFlash-MiAir.exe`。包含音量修复的推流引擎源码及依赖锁文件位于本标签的 `native/airflash-engine`。分发时随包提供 `LICENSE`、`LICENSE-GPLv3` 和第三方声明。

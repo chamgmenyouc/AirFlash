@@ -587,6 +587,8 @@ public sealed class AppViewModel : ObservableObject, IAsyncDisposable
         RememberDeviceVolume(id, value);
         return Session.SetDeviceVolumeAsync(id, value);
     }
+    private (string ReceiverId, double Decibels)? _lastVolumeCalibrationSample;
+
     /// <summary>
     /// Remember the last confirmed device volume so the next session can restore
     /// it before streaming starts. Zero is the mute state, not a volume, and
@@ -594,7 +596,11 @@ public sealed class AppViewModel : ObservableObject, IAsyncDisposable
     /// </summary>
     private void RememberSessionVolume(SessionSnapshot snapshot)
     {
-        if (snapshot.State is not (PlaybackState.Streaming or PlaybackState.Standby)) return;
+        if (snapshot.State is not (PlaybackState.Streaming or PlaybackState.Standby))
+        {
+            _lastVolumeCalibrationSample = null;
+            return;
+        }
         if (snapshot.Receiver is { IsSoftwareGroup: true })
         {
             if (snapshot.MemberVolumes is not { } members) return;
@@ -602,8 +608,14 @@ public sealed class AppViewModel : ObservableObject, IAsyncDisposable
                 if (state.Status == "confirmed") RememberDeviceVolume(id, state.Actual);
             return;
         }
-        if (snapshot.Receiver is { } receiver && snapshot.DeviceVolume is { Status: "confirmed" } volume)
-            RememberDeviceVolume(receiver.Id, volume.Actual);
+        if (snapshot.Receiver is not { } receiver || snapshot.DeviceVolume is not { Status: "confirmed" } volume) return;
+        RememberDeviceVolume(receiver.Id, volume.Actual);
+        if (!receiver.IsGroup && string.Equals(receiver.Model, "L17A", StringComparison.OrdinalIgnoreCase)
+            && volume.ReadbackDb is { } db && _lastVolumeCalibrationSample != (receiver.Id, db))
+        {
+            _lastVolumeCalibrationSample = (receiver.Id, db);
+            AppPaths.Log(FormattableString.Invariant($"Sound Pro volume readback: {db:R} dB, device scale {volume.Actual}%"));
+        }
     }
     private void RememberDeviceVolume(string id, int? value)
     {
@@ -813,6 +825,7 @@ public sealed class ReceiverViewModel : ObservableObject
         catch (Exception error) { _app.ShowError(error); }
     }
     public string VolumeText => DeviceVolume.Display is { } value ? $"{value}%" : "—";
+    public string? VolumeReadback => DeviceVolume.ReadbackDb is { } db ? FormattableString.Invariant($"AirPlay {db:R} dB") : null;
     public string VolumeStatus => DeviceVolume.Status switch {
         "pending" => L.Get("Synchronizing…"), "unconfirmed" => L.Get("Volume not confirmed"),
         "unsynced" => L.Get("Volume not synchronized"), _ => "" };
@@ -842,7 +855,7 @@ public sealed class ReceiverViewModel : ObservableObject
         foreach (var row in MemberVolumes.Where(r => members.All(m => m.Id != r.Receiver.Id)).ToArray()) MemberVolumes.Remove(row);
         foreach (var member in members)
         { var row = MemberVolumes.FirstOrDefault(r => r.Receiver.Id == member.Id); if (row is null) MemberVolumes.Add(row = new(_app, member)); else row.Receiver = member; row.Refresh(); }
-        var values = new Dictionary<string, object?> { [nameof(IsStopping)] = IsStopping, [nameof(NeedsDisconnect)] = NeedsDisconnect, [nameof(PlaybackCommand)] = PlaybackCommand, [nameof(HasSingleVolume)] = HasSingleVolume, [nameof(ShowVolumeControls)] = ShowVolumeControls, [nameof(Name)] = Name, [nameof(Detail)] = Detail, [nameof(Volume)] = Volume, [nameof(VolumeText)] = VolumeText, [nameof(VolumeStatus)] = VolumeStatus, [nameof(VolumeSyncing)] = VolumeSyncing,
+        var values = new Dictionary<string, object?> { [nameof(IsStopping)] = IsStopping, [nameof(NeedsDisconnect)] = NeedsDisconnect, [nameof(PlaybackCommand)] = PlaybackCommand, [nameof(HasSingleVolume)] = HasSingleVolume, [nameof(ShowVolumeControls)] = ShowVolumeControls, [nameof(Name)] = Name, [nameof(Detail)] = Detail, [nameof(Volume)] = Volume, [nameof(VolumeText)] = VolumeText, [nameof(VolumeReadback)] = VolumeReadback, [nameof(VolumeStatus)] = VolumeStatus, [nameof(VolumeSyncing)] = VolumeSyncing,
             [nameof(VolumeWarning)] = VolumeWarning, [nameof(VolumeAlert)] = VolumeAlert, [nameof(CanSetVolume)] = CanSetVolume, [nameof(CanMute)] = CanMute, [nameof(Muted)] = Muted, [nameof(MuteLabel)] = MuteLabel, [nameof(Active)] = Active, [nameof(CanPlay)] = CanPlay, [nameof(PlayHint)] = PlayHint, [nameof(StateText)] = StateText };
         foreach (var (name, value) in values)
             if (!_display.TryGetValue(name, out var old) || !Equals(old, value))
