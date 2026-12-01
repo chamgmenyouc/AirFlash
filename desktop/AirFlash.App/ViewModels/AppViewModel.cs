@@ -41,6 +41,7 @@ public sealed class AppViewModel : ObservableObject, IAsyncDisposable
     private readonly Dictionary<string, string> _monitorValues = [];
     public EndpointCatalog Endpoints { get; }
     public IApplicationCatalog Applications { get; }
+    public IApplicationAudioRouting? ApplicationRouting => _audio as IApplicationAudioRouting;
     public UpdateCheckState Updates { get; }
     public bool IsClosing => _closing;
     public SessionController Session { get; }
@@ -533,7 +534,12 @@ public sealed class AppViewModel : ObservableObject, IAsyncDisposable
     private async Task StopCoreAsync(TaskCompletionSource completion)
     {
         Exception? failure = null;
-        try { await Session.StopAsync(); }
+        try
+        {
+            await Session.StopAsync();
+            if (_settings.CaptureMode == "routed_application" && ApplicationRouting is { } routing)
+                await routing.RestorePendingAsync();
+        }
         catch (Exception error) { failure = error; }
         finally
         {
@@ -646,13 +652,16 @@ public sealed class AppViewModel : ObservableObject, IAsyncDisposable
             using (UiPerformance.Measure("apply.merge")) merged = SettingsMerge.Merge(baseline, draft, before);
             if (merged.Validate() is { } validation) throw new InvalidOperationException(validation);
             progress?.Invoke(L.Get("Saving settings…"));
-            if (merged.CaptureMode == "endpoint")
+            if (merged.UsesCaptureEndpoint)
             {
                 using (UiPerformance.Measure("apply.endpoints"))
-                    if (!(await Endpoints.RefreshAsync()).Any(e => e.Id == merged.CaptureEndpoint))
+                    if (!(await Endpoints.RefreshAsync()).Any(e => e.Id == merged.CaptureEndpoint &&
+                        (merged.CaptureMode != "routed_application" || e.Kind == AudioEndpointKind.Playback)))
                         throw new InvalidOperationException(L.Get("The selected capture endpoint is unavailable. Select another."));
             }
             if (merged.CaptureMode == "application" && !Applications.Supported) throw new InvalidOperationException(L.Get("Application capture requires Windows build 20348 or later. Use a virtual audio endpoint on this Windows version."));
+            if (merged.CaptureMode == "routed_application" && ApplicationRouting?.Supported != true)
+                throw new InvalidOperationException(L.Get("Automatic application routing requires Windows 10 21H2 or later."));
             var changedAutostart = merged.StartAtLogin != before.StartAtLogin;
             using (UiPerformance.Measure("apply.persist"))
             {

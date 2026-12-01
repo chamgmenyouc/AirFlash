@@ -55,15 +55,18 @@
             <RadioButton Content="{loc:Text 'Default system output'}" GroupName="CaptureMode" IsChecked="{Binding Draft.CaptureMode, Converter={StaticResource Equal}, ConverterParameter=loopback}"/>
             <TextBlock Text="{loc:Text 'Capture audio from the default playback device and follow changes to the Windows default output.'}" Style="{StaticResource Hint}" Margin="26,0,0,22"/>
             <RadioButton Content="{loc:Text 'Specific application'}" GroupName="CaptureMode" IsEnabled="{Binding ApplicationCaptureSupported}" IsChecked="{Binding Draft.CaptureMode, Converter={StaticResource Equal}, ConverterParameter=application}"/>
-            <Grid Margin="26,0,0,12" IsEnabled="{Binding Draft.CaptureMode, Converter={StaticResource Equal}, ConverterParameter=application}">
+            <TextBlock Text="{loc:Text 'Capture the selected application and its child processes. Browsers include the whole process tree, not individual tabs. Requires Windows build 20348 or later.'}" Style="{StaticResource Hint}" Margin="26,0,0,22"/>
+            <RadioButton Content="{loc:Text 'Specific audio endpoint'}" GroupName="CaptureMode" IsChecked="{Binding Draft.CaptureMode, Converter={StaticResource Equal}, ConverterParameter=endpoint}"/>
+            <TextBlock Text="{loc:Text 'Choose a playback or recording device endpoint.'}" Style="{StaticResource Hint}" Margin="26,0,0,22"/>
+            <RadioButton Content="{loc:Text 'Send one application to the receiver'}" GroupName="CaptureMode" IsEnabled="{Binding ApplicationRoutingSupported}" IsChecked="{Binding Draft.CaptureMode, Converter={StaticResource Equal}, ConverterParameter=routed_application}"/>
+            <TextBlock Text="{loc:Text 'Choose an application and an unused playback device, such as Realtek Digital Output or CABLE Input. AirFlash switches the application output while casting and restores it when you stop.'}" Style="{StaticResource Hint}" Margin="26,0,0,12"/>
+            <Grid Margin="26,0,0,12" IsEnabled="{Binding UsesCaptureApplication}">
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <ComboBox x:Name="ApplicationCombo" ItemsSource="{Binding Applications}" DisplayMemberPath="DisplayName" SelectedItem="{Binding SelectedApplication, Mode=TwoWay}" ToolTip="{Binding SelectedApplication.Path}" AutomationProperties.Name="{loc:Text 'Capture application'}"/>
               <Button Grid.Column="1" Content="{loc:Text 'Refresh'}" Margin="8,0,0,0" Command="{Binding RefreshApplicationsCommand}"/>
             </Grid>
             <ProgressBar IsIndeterminate="True" Height="3" Margin="26,0,0,12" Visibility="{Binding IsApplicationsLoading, Converter={StaticResource BoolVisibility}}"/>
-            <TextBlock Text="{loc:Text 'Capture the selected application and its child processes. Browsers include the whole process tree, not individual tabs. Requires Windows build 20348 or later.'}" Style="{StaticResource Hint}" Margin="26,0,0,22"/>
-            <RadioButton Content="{loc:Text 'Specific audio endpoint'}" GroupName="CaptureMode" IsChecked="{Binding Draft.CaptureMode, Converter={StaticResource Equal}, ConverterParameter=endpoint}"/>
-            <Grid Margin="26,0,0,12" IsEnabled="{Binding Draft.CaptureMode, Converter={StaticResource Equal}, ConverterParameter=endpoint}">
+            <Grid Margin="26,0,0,12" IsEnabled="{Binding UsesCaptureEndpoint}">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
@@ -72,7 +75,7 @@
               <Button Grid.Column="1" Content="{loc:Text 'Refresh'}" Margin="8,0,0,0" Command="{Binding RefreshEndpointsCommand}"/>
             </Grid>
             <ProgressBar IsIndeterminate="True" Height="3" Margin="26,0,0,12" Visibility="{Binding IsEndpointLoading, Converter={StaticResource BoolVisibility}}"/>
-            <TextBlock Text="{loc:Text 'Choose a playback or recording device endpoint.'}" Style="{StaticResource Hint}" Margin="26,0,0,0"/>
+            <Button Content="{loc:Text 'Restore previous application output'}" Command="{Binding RestoreApplicationOutputCommand}" HorizontalAlignment="Left" Margin="26,12,0,0"/>
           </StackPanel>
         </Border>
         <Border Style="{StaticResource Card}">

@@ -4,7 +4,7 @@ using NAudio.CoreAudioApi;
 using NAudio.CoreAudioApi.Interfaces;
 namespace AirFlash.App.Services;
 
-public sealed class AudioService : IAudioService, IAsyncDisposable, IMMNotificationClient
+public sealed partial class AudioService : IAudioService, IApplicationAudioRouting, IAsyncDisposable, IMMNotificationClient
 {
     private readonly BlockingCollection<Action> _queue = new();
     private readonly TaskCompletionSource _stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);

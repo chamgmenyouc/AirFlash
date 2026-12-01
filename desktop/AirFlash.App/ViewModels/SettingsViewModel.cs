@@ -35,7 +35,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private bool _applicationsLoading;
     public bool IsApplicationsLoading => _applicationsLoading;
     public bool ApplicationCaptureSupported => App.Applications.Supported;
-    public bool CanMuteEndpoint => Draft.CaptureMode != "application";
+    public bool ApplicationRoutingSupported => App.ApplicationRouting?.Supported == true;
+    public bool UsesCaptureApplication => Draft.UsesCaptureApplication;
+    public bool UsesCaptureEndpoint => Draft.UsesCaptureEndpoint;
+    public bool CanMuteEndpoint => !Draft.UsesCaptureApplication;
     public ObservableCollection<CaptureApplication> Applications { get; } = [];
     private CaptureApplication? _selectedApplication;
     public CaptureApplication? SelectedApplication
@@ -50,6 +53,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
     public AsyncCommand RefreshApplicationsCommand { get; }
+    public AsyncCommand RestoreApplicationOutputCommand { get; }
     public RelayCommand OpenVolumeMixerCommand { get; }
     public Task ApplicationCompleted => _application?.Task ?? Task.CompletedTask;
     public string Progress { get => _progress; private set => Set(ref _progress, value); }
@@ -62,7 +66,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         {
             if (!Set(ref _selectedPage, value)) return;
             Notify(nameof(PageTitle)); Notify(nameof(PageDescription));
-            if (value == AudioCapturePage) { _ = LoadEndpointsAsync(false); if (Draft.CaptureMode == "application") _ = LoadApplicationsAsync(); }
+            if (value == AudioCapturePage) { _ = LoadEndpointsAsync(false); if (Draft.UsesCaptureApplication) _ = LoadApplicationsAsync(); }
             if (value == NetworkPage) RefreshAdapters();
             if (value == ReceiversPage) LoadReceiverProfiles();
         }
@@ -117,7 +121,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         OkCommand = new(async () => { if (!HasChanges || await ApplyAsync()) CloseRequested?.Invoke(true); }, ShowError, () => CanEdit && _validationErrors == 0 && _validation is null);
         CancelCommand = new(() => { if (CanEdit) CloseRequested?.Invoke(false); }, () => CanEdit);
         RefreshEndpointsCommand = new(() => LoadEndpointsAsync(true), ShowError, () => CanEdit && !_endpointLoading);
-        RefreshApplicationsCommand = new(LoadApplicationsAsync, ShowError, () => CanEdit && !_applicationsLoading && ApplicationCaptureSupported);
+        RefreshApplicationsCommand = new(LoadApplicationsAsync, ShowError, () => CanEdit && !_applicationsLoading && CanListApplications);
+        RestoreApplicationOutputCommand = new(RestoreApplicationOutputAsync, ShowError, () => ApplicationRoutingSupported);
         OpenVolumeMixerCommand = new(() =>
         {
             try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:apps-volume") { UseShellExecute = true }); }
@@ -229,12 +234,13 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         if (sender is AppSettings && args.PropertyName == nameof(AppSettings.LatencyMode))
             foreach (var row in Receivers) row.RefreshProfiles();
         if (sender is ReceiverOptions) { Equalizer.RefreshHeadroom(); RefreshGroupProfiles(); }
-        if (_updating) return;
         if (args.PropertyName == nameof(AppSettings.CaptureMode))
         {
-            Notify(nameof(CanMuteEndpoint));
-            if (Draft.CaptureMode == "application") _ = LoadApplicationsAsync();
+            Notify(nameof(CanMuteEndpoint)); Notify(nameof(UsesCaptureApplication)); Notify(nameof(UsesCaptureEndpoint));
+            RefreshApplicationsCommand.Refresh();
+            if (!_updating && Draft.UsesCaptureApplication) _ = LoadApplicationsAsync();
         }
+        if (_updating) return;
         RefreshValidation();
         if (args.PropertyName == nameof(AppSettings.DiscoveryInterfaceId)) RefreshAdapters();
     }
@@ -459,15 +465,26 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         var row = Receivers.FirstOrDefault(r => r.Receiver.Id == id); if (row is not null) { row.Dispose(); Receivers.Remove(row); }
         SyncSubscriptions(); RefreshValidation();
     }
+    private bool CanListApplications => Draft.CaptureMode == "routed_application" ? ApplicationRoutingSupported : ApplicationCaptureSupported;
+
+    private async Task RestoreApplicationOutputAsync()
+    {
+        if (App.ApplicationRouting is not { } routing) return;
+        await routing.RestorePendingAsync();
+        Error = "";
+        Progress = L.Get("Application output restored.");
+    }
+
     public async Task LoadApplicationsAsync()
     {
-        if (_disposed || _applicationsLoading || !ApplicationCaptureSupported) return;
+        if (_disposed || _applicationsLoading || !CanListApplications) return;
         _applicationsLoading = true; Notify(nameof(IsApplicationsLoading)); RefreshApplicationsCommand.Refresh();
         var path = Draft.CaptureApplicationPath;
         var instance = Draft.CaptureApplicationInstance;
         try
         {
-            var items = (await App.Applications.RefreshAsync()).ToList();
+            var items = (await (Draft.CaptureMode == "routed_application"
+                ? App.ApplicationRouting!.GetRoutableApplicationsAsync() : App.Applications.RefreshAsync())).ToList();
             if (_disposed) return;
             // Respect a user selection changed during this asynchronous refresh.
             path = Draft.CaptureApplicationPath; instance = Draft.CaptureApplicationInstance;

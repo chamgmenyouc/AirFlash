@@ -362,7 +362,7 @@ public sealed class SessionController(IEngineFactory factory, IAudioService audi
     }
     private static Dictionary<string, string?> ConnectionFields(Receiver receiver, AppSettings settings)
     {
-        var application = settings.CaptureMode == "application";
+        var application = settings.UsesCaptureApplication;
         return new()
         {
             ["receiver"] = JsonSerializer.Serialize(new { mode = receiver.IsSoftwareGroup ? (receiver.GroupMode.Length > 0 ? receiver.GroupMode : "software_stereo") : receiver.IsGroup ? "native_stereo" : "single",
@@ -420,6 +420,7 @@ public sealed class SessionController(IEngineFactory factory, IAudioService audi
         await StopLockedAsync().ConfigureAwait(false);
         lock (_sync) { if (intent == SessionStartIntent.Manual) _manualRecoveryRequired = false; }
         _settings = settings.Clone(); _receiver = receiver;
+        var sessionSettings = _settings;
         var epoch = ++_generation;
         lock (_sync) { _diagnostics = new(); _warnings.Clear(); _snapshot = new(PlaybackState.Idle); _lastDiagnostic = null; _adaptive.Reset(); }
         _lifetime = new();
@@ -430,6 +431,9 @@ public sealed class SessionController(IEngineFactory factory, IAudioService audi
             try
             {
                 if (requestPin is not null) await PairMembersAsync(receiver, requestPin, epoch, cancellation).ConfigureAwait(false);
+                cancellation.ThrowIfCancellationRequested();
+                await using var route = sessionSettings.CaptureMode == "routed_application"
+                    ? await RouteApplicationAsync(sessionSettings).ConfigureAwait(false) : null;
                 await RunStreamAsync(receiver, epoch, intent, cancellation).ConfigureAwait(false);
             }
             catch (PairCancelledException) { }
@@ -443,6 +447,11 @@ public sealed class SessionController(IEngineFactory factory, IAudioService audi
             finally { await RestoreAudioAsync().ConfigureAwait(false); }
         }, CancellationToken.None);
     }
+
+    private Task<IAsyncDisposable> RouteApplicationAsync(AppSettings settings) =>
+        audio is IApplicationAudioRouting { Supported: true } routing && settings.CaptureApplicationPath is { } path && settings.EffectiveEndpoint is { } endpoint
+            ? routing.RouteAsync(path, settings.CaptureApplicationInstance, endpoint)
+            : throw new InvalidOperationException(L.Get("Select an application and an unused playback device to route audio."));
     public async Task StopAsync()
     {
         // A live command may hold _serial while waiting for the engine pipe.

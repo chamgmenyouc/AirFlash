@@ -141,7 +141,9 @@ public sealed class AppSettings : ObservableObject
     public string? CaptureApplicationPath { get => _CaptureApplicationPath; set => Set(ref _CaptureApplicationPath, value); }
     private CaptureApplication? _CaptureApplicationInstance;
     [JsonIgnore] public CaptureApplication? CaptureApplicationInstance { get => _CaptureApplicationInstance; set => Set(ref _CaptureApplicationInstance, value); }
-    public bool ShouldMuteEndpoint => MuteWhileStreaming && CaptureMode != "application";
+    [JsonIgnore] public bool UsesCaptureApplication => CaptureMode is "application" or "routed_application";
+    [JsonIgnore] public bool UsesCaptureEndpoint => CaptureMode is "endpoint" or "routed_application";
+    public bool ShouldMuteEndpoint => MuteWhileStreaming && !UsesCaptureApplication;
     public void RefreshCaptureEndpoint() => Notify(nameof(CaptureEndpoint));
     private int _MasterVolume = 100;
     public int MasterVolume { get => _MasterVolume; set => Set(ref _MasterVolume, value); }
@@ -184,7 +186,7 @@ public sealed class AppSettings : ObservableObject
         var options = ReadOptions(id);
         return options.LatencyMode is not null || options.ForceLatency is not null || LatencyMode == "custom" && options.CustomBufferMs is not null;
     });
-    public string? EffectiveEndpoint => CaptureMode == "endpoint" ? CaptureEndpoint : null;
+    public string? EffectiveEndpoint => UsesCaptureEndpoint ? CaptureEndpoint : null;
     public string? Validate()
     {
         if (Receivers is null || ReceiverAliases is null || ManualReceivers is null || SoftwareGroups is null
@@ -199,9 +201,9 @@ public sealed class AppSettings : ObservableObject
         if (Equalizer.Validate() is { } equalizerError) return equalizerError;
         if (CustomBufferMs is < 0 or > 2000) return L.Get("Custom latency must be between 0 and 2000 ms.");
         if (!double.IsFinite(StandbySilenceSeconds) || StandbySilenceSeconds is < 5 or > 300) return L.Get("Standby threshold must be between 5 and 300 seconds.");
-        if (CaptureMode is not ("loopback" or "endpoint" or "application")) return L.Get("Select a valid capture mode.");
-        if (CaptureMode == "endpoint" && string.IsNullOrWhiteSpace(CaptureEndpoint)) return L.Get("Select a capture endpoint.");
-        if (CaptureMode == "application" && string.IsNullOrWhiteSpace(CaptureApplicationPath)) return L.Get("Select an application.");
+        if (CaptureMode is not ("loopback" or "endpoint" or "application" or "routed_application")) return L.Get("Select a valid capture mode.");
+        if (UsesCaptureEndpoint && string.IsNullOrWhiteSpace(CaptureEndpoint)) return L.Get("Select a capture endpoint.");
+        if (UsesCaptureApplication && string.IsNullOrWhiteSpace(CaptureApplicationPath)) return L.Get("Select an application.");
         foreach (var options in Receivers.Values)
         {
             if (options.Codec is not ("auto" or "pcm" or "alac") || options.Transport is not ("auto" or "realtime" or "buffered") || options.Timing is not ("auto" or "ptp" or "ntp" or "follow")) return L.Get("Invalid receiver stream profile.");
@@ -298,7 +300,7 @@ public static class SettingsMerge
         if (!string.Equals(result.CaptureApplicationInstance?.Path, result.CaptureApplicationPath, StringComparison.OrdinalIgnoreCase)) result.CaptureApplicationInstance = null;
         return result;
     }
-    public static bool Equal(AppSettings left, AppSettings right) => (left.CaptureMode != "application" && right.CaptureMode != "application" || left.CaptureApplicationInstance == right.CaptureApplicationInstance) && JsonNode.DeepEquals(JsonSerializer.SerializeToNode(left, AppSettings.JsonOptions), JsonSerializer.SerializeToNode(right, AppSettings.JsonOptions));
+    public static bool Equal(AppSettings left, AppSettings right) => (!left.UsesCaptureApplication && !right.UsesCaptureApplication || left.CaptureApplicationInstance == right.CaptureApplicationInstance) && JsonNode.DeepEquals(JsonSerializer.SerializeToNode(left, AppSettings.JsonOptions), JsonSerializer.SerializeToNode(right, AppSettings.JsonOptions));
     private static JsonNode? Patch(JsonNode? original, JsonNode? edited, JsonNode? latest)
     {
         if (JsonNode.DeepEquals(original, edited)) return latest?.DeepClone();

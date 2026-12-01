@@ -15,3 +15,11 @@ public interface IApplicationCatalog
     bool Supported { get; }
     Task<IReadOnlyList<CaptureApplication>> RefreshAsync(CancellationToken cancellation = default);
 }
+
+public interface IApplicationAudioRouting
+{
+    bool Supported { get; }
+    Task<IReadOnlyList<CaptureApplication>> GetRoutableApplicationsAsync();
+    Task<IAsyncDisposable> RouteAsync(string applicationPath, CaptureApplication? instance, string endpointId);
+    Task RestorePendingAsync();
+}

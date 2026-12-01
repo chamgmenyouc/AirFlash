@@ -1225,6 +1225,28 @@ public sealed class SessionTests
         await controller.UpdateSettingsAsync(settings);
         Assert.Equal(1, factory.OpenCount); Assert.False(process.Disposed);
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DedicatedApplicationRouteUsesOnlySelectedEndpointAndRestoresOnExit(bool fails)
+    {
+        var connection = new FakeConnection();
+        var audio = new RoutedAudio();
+        await using var controller = new SessionController(new FakeFactory(connection), audio, timing: Fast);
+        var settings = Settings();
+        settings.CaptureMode = "routed_application";
+        settings.CaptureApplicationPath = @"C:\Music.exe";
+        settings.CaptureEndpoint = "dedicated-device";
+        await controller.StartAsync(Pod(), settings);
+        await Until(() => controller.Snapshot.State == PlaybackState.Streaming);
+
+        Assert.Equal((settings.CaptureApplicationPath, settings.CaptureEndpoint), audio.Route);
+        Assert.Equal("dedicated-device", connection.Commands.Single(command => command.Command == "start").Parameters.Text("capture_endpoint"));
+        Assert.Equal(0, audio.MuteCalls);
+        if (fails) connection.Emit("error", message: "authentication signature verification failed");
+        else await controller.StopAsync();
+        await audio.Released.Task.WaitAsync(TimeSpan.FromSeconds(1));
+    }
     [Fact]
     public async Task StopAndFailedSessionRestoreMute()
     {
@@ -1967,7 +1989,7 @@ public sealed class SessionTests
         }
         public async ValueTask DisposeAsync() { Disposing.TrySetResult(); if (BlockDispose is not null) await BlockDispose.Task; Disposed = true; _events.Writer.TryComplete(); DisposedSignal.TrySetResult(); }
     }
-    private sealed class FakeAudio : IAudioService
+    private class FakeAudio : IAudioService
     {
         public bool Muted;
         public int MuteCalls;
@@ -1977,5 +1999,20 @@ public sealed class SessionTests
         public Task<IReadOnlyList<AudioEndpoint>> GetEndpointsAsync() => Task.FromResult<IReadOnlyList<AudioEndpoint>>([]);
         public Task MuteAsync(string? endpointId) { ++MuteCalls; Muted = true; return Task.CompletedTask; }
         public async Task RestoreAsync() { Muted = false; RestoreEntered?.TrySetResult(); if (RestoreGate is not null) await RestoreGate.Task; }
+    }
+
+    private sealed class RoutedAudio : FakeAudio, IApplicationAudioRouting, IAsyncDisposable
+    {
+        public bool Supported => true;
+        public (string Path, string Endpoint)? Route { get; private set; }
+        public TaskCompletionSource Released { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<IReadOnlyList<CaptureApplication>> GetRoutableApplicationsAsync() => Task.FromResult<IReadOnlyList<CaptureApplication>>([]);
+        public Task RestorePendingAsync() => Task.CompletedTask;
+        public Task<IAsyncDisposable> RouteAsync(string applicationPath, CaptureApplication? instance, string endpointId)
+        {
+            Route = (applicationPath, endpointId);
+            return Task.FromResult<IAsyncDisposable>(this);
+        }
+        public ValueTask DisposeAsync() { Released.TrySetResult(); return ValueTask.CompletedTask; }
     }
 }

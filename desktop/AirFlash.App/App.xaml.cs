@@ -84,6 +84,8 @@ public partial class App : Application
             L.Initialize(_uiLanguage == "system" ? null : [_uiLanguage]);
             Resources["LatencyChoices"] = Choices.Latencies;
             var audio = new AudioService();
+            try { await audio.RestorePendingAsync(); }
+            catch (Exception error) { AppPaths.Log(error.Message); }
             var factory = new ExtractingEngineFactory();
             _engine = new(token => QueryEngineAsync(factory, token), AppPaths.Log);
             _viewModel = new(store, new WindowsDiscovery(log: AppPaths.Log), new Autostart(), audio, factory, Dispatcher, _engine);

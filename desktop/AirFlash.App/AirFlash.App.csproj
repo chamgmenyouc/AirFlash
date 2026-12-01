@@ -21,6 +21,8 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <NoWarn>$(NoWarn);WPF0001</NoWarn>
     <CompatibilityArtifacts Condition="'$(CompatibilityArtifacts)' == ''">$(MSBuildProjectDirectory)/../../artifacts/compatibility</CompatibilityArtifacts>
+    <AirFlashAuditPython Condition="'$(AirFlashAuditPython)' == ''">uv run --no-sync python</AirFlashAuditPython>
+    <AirFlashEnginePath Condition="'$(AirFlashEnginePath)' == ''">$(MSBuildProjectDirectory)/../../native/airflash-engine/target/release/airflash-engine.exe</AirFlashEnginePath>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../AirFlash.Core/AirFlash.Core.csproj"/>
@@ -33,14 +35,14 @@
     <Resource Include="Assets/PayPalQrcode.jpg"/>
     <EmbeddedResource Include="Assets/app.ico" LogicalName="AirFlash.Icon.ico"/>
     <EmbeddedResource Include="Assets/ThirdPartyNotices.txt" LogicalName="AirFlash.ThirdPartyNotices.txt"/>
-    <EmbeddedResource Include="../../native/airflash-engine/target/release/airflash-engine.exe" LogicalName="AirFlash.Engine.exe" Condition="Exists('../../native/airflash-engine/target/release/airflash-engine.exe')"/>
+    <EmbeddedResource Include="$(AirFlashEnginePath)" LogicalName="AirFlash.Engine.exe" Condition="Exists('$(AirFlashEnginePath)')"/>
   </ItemGroup>
   <Target Name="RequireEngineForPublish" BeforeTargets="PrepareForPublish">
-    <Error Condition="!Exists('../../native/airflash-engine/target/release/airflash-engine.exe')" Text="Build the Rust engine first with scripts/build-native.ps1."/>
+    <Error Condition="!Exists('$(AirFlashEnginePath)')" Text="Build the Rust engine first with scripts/build-native.ps1."/>
   </Target>
   <Target Name="AuditWindowsCompatibility" BeforeTargets="GenerateSingleFileBundle" DependsOnTargets="PrepareForBundle" Condition="'$(PublishSingleFile)' == 'true'">
     <MakeDir Directories="$(CompatibilityArtifacts)"/>
     <WriteLinesToFile File="$(CompatibilityArtifacts)/bundle-inputs.txt" Lines="@(FilesToBundle->'%(FullPath)')" Overwrite="true" Encoding="UTF-8"/>
-    <Exec WorkingDirectory="$(MSBuildProjectDirectory)/../.." Command="uv run --no-sync python -m scripts.compatibility_audit --manifest &quot;$(CompatibilityArtifacts)/bundle-inputs.txt&quot; --file &quot;$(MSBuildProjectDirectory)/../../native/airflash-engine/target/release/airflash-engine.exe&quot; --source-root . --output &quot;$(CompatibilityArtifacts)/bundle-audit.json&quot;"/>
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)/../.." Command="$(AirFlashAuditPython) -m scripts.compatibility_audit --manifest &quot;$(CompatibilityArtifacts)/bundle-inputs.txt&quot; --file &quot;$(AirFlashEnginePath)&quot; --source-root . --output &quot;$(CompatibilityArtifacts)/bundle-audit.json&quot;"/>
   </Target>
 </Project>
